@@ -23,6 +23,7 @@ import 'package:agenda_pro/features/salon/models/salon_client.dart';
 import 'package:agenda_pro/features/salon/models/team_member.dart';
 import 'package:agenda_pro/features/salon/models/team_member_access_session.dart';
 import 'package:agenda_pro/features/salon/models/team_member_agenda_item.dart';
+import 'package:agenda_pro/features/salon/models/subscription_profile.dart';
 import 'package:agenda_pro/features/salon/presentation/clients_management_page.dart';
 import 'package:agenda_pro/features/salon/presentation/manual_appointment_page.dart';
 import 'package:agenda_pro/features/salon/presentation/professional_settings_page.dart';
@@ -46,6 +47,59 @@ void main() {
     expect(parseOccupiedDurationMinutes(-5), 30);
     expect(parseOccupiedDurationMinutes(30.5), 30);
   });
+
+  test(
+    'subscription access honors trial, courtesy, manual, and Google access',
+    () {
+      final now = DateTime.utc(2026, 12, 12);
+      final expiredTrialStart = DateTime.utc(2026, 11, 1);
+      final expiredTrialEnd = DateTime.utc(2026, 12, 1);
+
+      bool canAccess({
+        String status = 'pendente',
+        bool manual = false,
+        DateTime? trialStart,
+        DateTime? trialEnd,
+        String? googleStatus,
+        DateTime? googleExpires,
+      }) {
+        return SubscriptionProfile.canAccess(
+          accessStatus: status,
+          manualRelease: manual,
+          trialStart: trialStart ?? expiredTrialStart,
+          trialEnd: trialEnd ?? expiredTrialEnd,
+          googleSubscriptionStatus: googleStatus,
+          googleSubscriptionExpiresAt: googleExpires,
+          now: now,
+        );
+      }
+
+      expect(
+        canAccess(
+          trialStart: DateTime.utc(2026, 12, 1),
+          trialEnd: DateTime.utc(2026, 12, 31),
+        ),
+        isTrue,
+      );
+      expect(canAccess(status: 'cortesia'), isTrue);
+      expect(canAccess(manual: true), isTrue);
+      expect(
+        canAccess(
+          googleStatus: 'active',
+          googleExpires: DateTime.utc(2027, 1, 1),
+        ),
+        isTrue,
+      );
+      expect(
+        canAccess(
+          googleStatus: 'active',
+          googleExpires: DateTime.utc(2026, 12, 1),
+        ),
+        isFalse,
+      );
+      expect(canAccess(status: 'bloqueado', manual: true), isFalse);
+    },
+  );
 
   testWidgets('dashboard demonstrates schedule and financial overview', (
     tester,
@@ -292,6 +346,33 @@ void main() {
       find.widgetWithText(FilledButton, 'Criar agendamento'),
     );
     expect(createButton.onPressed, isNull);
+  });
+
+  testWidgets('professional dashboard shows discreet contact footer', (
+    tester,
+  ) async {
+    final themeController = ThemeController();
+    await themeController.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfessionalDashboardPage(
+          professionalId: 'demo-professional',
+          demoMode: true,
+          salonRepository: SalonRepository(client: null, demoMode: true),
+          reportRepository: ReportRepository(client: null, demoMode: true),
+          themeController: themeController,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('© Alex Cardoso Bento'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+
+    expect(find.text('© Alex Cardoso Bento'), findsOneWidget);
+    expect(find.text('contato.agendapro.sp@gmail.com'), findsOneWidget);
   });
 
   testWidgets('agenda badge lists open appointments for a team member', (

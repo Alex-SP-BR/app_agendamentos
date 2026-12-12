@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/config/app_config.dart';
 import '../core/theme/app_themes.dart';
@@ -10,6 +11,7 @@ import '../features/booking/presentation/public_booking_page.dart';
 import '../features/dashboard/presentation/professional_dashboard_page.dart';
 import '../features/dashboard/data/report_repository.dart';
 import '../features/salon/data/salon_repository.dart';
+import '../features/salon/models/subscription_profile.dart';
 import '../features/salon/presentation/team_member_access_page.dart';
 
 class SalonApp extends StatelessWidget {
@@ -53,9 +55,8 @@ class SalonApp extends StatelessWidget {
             final path = settings.name ?? '/';
             final routeUri = Uri.tryParse(path);
             final routePath = routeUri?.path ?? path;
-            final bookingMatch = RegExp(
-              r'^/agendar/([^/]+)$',
-            ).firstMatch(routePath);
+            final bookingMatch = RegExp(r'^/agendar/([^/]+)$')
+                .firstMatch(routePath);
             final teamMemberMatch = RegExp(r'^/equipe/([^/]+)$')
                 .firstMatch(routePath);
             if (teamMemberMatch != null) {
@@ -111,8 +112,7 @@ class SalonApp extends StatelessWidget {
         salonRepository: _salonRepository,
         reportRepository: _reportRepository,
         themeController: themeController,
-        publicAppBaseUrl:
-            publicAppBaseUrl ?? AppConfig.teamMemberAccessBaseUrl,
+        publicAppBaseUrl: publicAppBaseUrl ?? AppConfig.teamMemberAccessBaseUrl,
       );
     }
     return StreamBuilder<AuthState>(
@@ -222,12 +222,35 @@ class SalonApp extends StatelessWidget {
             }
 
             final accessStatus = profile['status_acesso'] as String?;
-            if (!isPlatformAdmin &&
-                accessStatus != 'ativo' &&
-                accessStatus != 'cortesia') {
+            final trialStart = DateTime.tryParse(
+              profile['trial_inicio_em']?.toString() ?? '',
+            );
+            final trialEnd = DateTime.tryParse(
+              profile['trial_fim_em']?.toString() ?? '',
+            );
+            final hasAccess = SubscriptionProfile.canAccess(
+              accessStatus: accessStatus,
+              manualRelease: profile['liberacao_manual'] == true,
+              trialStart: trialStart,
+              trialEnd: trialEnd,
+              googleSubscriptionStatus:
+                  profile['google_assinatura_status'] as String?,
+              googleSubscriptionExpiresAt: DateTime.tryParse(
+                profile['google_assinatura_expira_em']?.toString() ?? '',
+              ),
+            );
+            if (!isPlatformAdmin && !hasAccess) {
               return _accessStatusNotice(
+                context,
                 accessStatus ?? 'pendente',
                 profile['plano_assinatura'] as String? ?? 'gratis',
+                trialExpired:
+                    trialEnd != null &&
+                    !trialEnd.isAfter(DateTime.now()) &&
+                    trialStart != null &&
+                    !trialStart.isAfter(DateTime.now()) &&
+                    accessStatus != 'bloqueado' &&
+                    accessStatus != 'recusado',
               );
             }
 
@@ -251,17 +274,30 @@ class SalonApp extends StatelessWidget {
   Future<Map<String, dynamic>?> _loadProfile(User user) {
     return Supabase.instance.client
         .from('perfis')
-        .select('nome, tipo, status_acesso, plano_assinatura')
+        .select(
+          'nome, tipo, status_acesso, plano_assinatura, '
+          'liberacao_manual, trial_inicio_em, trial_fim_em, '
+          'google_assinatura_status, '
+          'google_assinatura_expira_em',
+        )
         .eq('id', user.id)
         .maybeSingle();
   }
 
-  Widget _accessStatusNotice(String status, String plan) {
+  Widget _accessStatusNotice(
+    BuildContext context,
+    String status,
+    String plan, {
+    required bool trialExpired,
+  }) {
     final message = switch (status) {
       'bloqueado' => 'O acesso a esta conta está bloqueado.',
       'recusado' =>
         'O pedido de ativação foi recusado. Entre em contato '
             'com o responsável pela conta para solicitar uma nova avaliação.',
+      _ when trialExpired =>
+        'O período grátis de 30 dias terminou. Solicite uma cortesia ou '
+            'liberação manual, ou ative uma assinatura.',
       'pendente' => 'A conta aguarda ativação ou confirmação do pagamento.',
       _ => 'O status desta conta não permite o acesso ao painel.',
     };
@@ -283,6 +319,24 @@ class SalonApp extends StatelessWidget {
                 'Entre em contato com o responsável pela conta para obter '
                 'mais informações.',
                 textAlign: TextAlign.center,
+              ),
+              TextButton(
+                onPressed: () async {
+                  final opened = await launchUrl(
+                    Uri(
+                      scheme: 'mailto',
+                      path: 'contato.agendapro.sp@gmail.com',
+                    ),
+                  );
+                  if (!opened && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Não foi possível abrir o e-mail.'),
+                      ),
+                    );
+                  }
+                },
+                child: const Text('contato.agendapro.sp@gmail.com'),
               ),
               const SizedBox(height: 16),
               FilledButton(

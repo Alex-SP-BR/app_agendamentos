@@ -61,6 +61,15 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
   late List<DateTime> _reportMonths;
   late DateTime _selectedReportMonth;
   DateTime _selectedDay = DateTime.now();
+  String _subscriptionFilter = 'Todos';
+
+  static const _subscriptionFilters = [
+    'Todos',
+    'Cortesia',
+    'Liberação manual',
+    'Assinatura Google',
+    'Pendentes / Expirados',
+  ];
 
   @override
   void dispose() {
@@ -141,6 +150,10 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
+        final profiles = snapshot.data!;
+        final filteredProfiles = profiles
+            .where(_matchesSubscriptionFilter)
+            .toList();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -149,11 +162,25 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
-            if (snapshot.data!.isEmpty)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final filter in _subscriptionFilters)
+                  ChoiceChip(
+                    label: Text(filter),
+                    selected: _subscriptionFilter == filter,
+                    onSelected: (_) =>
+                        setState(() => _subscriptionFilter = filter),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (filteredProfiles.isEmpty)
               const Card(
-                child: ListTile(title: Text('Nenhuma conta profissional.')),
+                child: ListTile(title: Text('Nenhuma conta nesta categoria.')),
               ),
-            for (final profile in snapshot.data!)
+            for (final profile in filteredProfiles)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
@@ -171,29 +198,44 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
                         spacing: 8,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Chip(label: Text(profile.accessStatus)),
+                          Chip(label: Text(_profileAccessLabel(profile))),
                           Text('Plano: ${profile.plan}'),
                         ],
                       ),
+                      if (profile.trialEnd != null)
+                        Text(
+                          'Teste grátis até '
+                          '${DateFormat('dd/MM/yyyy').format(profile.trialEnd!)}',
+                        ),
+                      if (profile.hasGoogleSubscription) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Assinatura Google: '
+                          '${_googleSubscriptionStatusLabel(profile.googleSubscriptionStatus!)}'
+                          '${profile.googleSubscriptionExpiresAt == null ? '' : ' · até ${DateFormat('dd/MM/yyyy').format(profile.googleSubscriptionExpiresAt!)}'}',
+                        ),
+                      ],
                       Wrap(
                         spacing: 8,
                         runSpacing: 4,
                         children: [
-                          if (profile.accessStatus != 'ativo')
-                            TextButton.icon(
+                          if (_subscriptionFilter != 'Assinatura Google' &&
+                              !profile.manualRelease)
+                            TextButton(
                               onPressed: () =>
                                   _setSubscriptionStatus(profile, 'ativo'),
-                              icon: const Icon(Icons.payment),
-                              label: const Text('Licença Manual'),
+                              child: const Text('Liberação manual'),
                             ),
-                          if (profile.accessStatus != 'cortesia')
+                          if (_subscriptionFilter != 'Assinatura Google' &&
+                              profile.accessStatus != 'cortesia')
                             TextButton.icon(
                               onPressed: () =>
                                   _setSubscriptionStatus(profile, 'cortesia'),
                               icon: const Icon(Icons.card_giftcard_outlined),
                               label: const Text('Tornar Cortesia'),
                             ),
-                          if (profile.accessStatus != 'recusado')
+                          if (_subscriptionFilter != 'Assinatura Google' &&
+                              profile.accessStatus != 'recusado')
                             TextButton.icon(
                               onPressed: () =>
                                   _setSubscriptionStatus(profile, 'recusado'),
@@ -209,6 +251,73 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
           ],
         );
       },
+    );
+  }
+
+  bool _matchesSubscriptionFilter(SubscriptionProfile profile) {
+    return switch (_subscriptionFilter) {
+      'Cortesia' => profile.accessStatus == 'cortesia',
+      'Liberação manual' => profile.manualRelease,
+      'Assinatura Google' => profile.hasGoogleSubscription,
+      'Pendentes / Expirados' =>
+        profile.accessStatus == 'pendente' || profile.isExpiredWithoutAccess,
+      _ => true,
+    };
+  }
+
+  String _profileAccessLabel(SubscriptionProfile profile) {
+    if (profile.accessStatus == 'cortesia') return 'Cortesia';
+    if (profile.manualRelease) return 'Liberação manual';
+    if (profile.hasActiveGoogleSubscription) return 'Assinatura Google';
+    if (profile.isExpiredWithoutAccess) return 'Expirado';
+    final now = DateTime.now();
+    if (profile.trialStart != null &&
+        !profile.trialStart!.isAfter(now) &&
+        profile.trialEnd != null &&
+        profile.trialEnd!.isAfter(now)) {
+      return 'Teste grátis';
+    }
+    return profile.accessStatus;
+  }
+
+  String _googleSubscriptionStatusLabel(String status) {
+    return switch (status) {
+      'active' => 'Ativa',
+      'expired' => 'Expirada',
+      'canceled' => 'Cancelada',
+      'pending' => 'Pendente',
+      _ => status,
+    };
+  }
+
+  Future<void> _openContactEmail() async {
+    final opened = await launchUrl(
+      Uri(scheme: 'mailto', path: 'contato.agendapro.sp@gmail.com'),
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir o e-mail.')),
+      );
+    }
+  }
+
+  Widget _brandFooter(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontSize: 11,
+    );
+    return Column(
+      children: [
+        Text('© Alex Cardoso Bento', style: style),
+        TextButton(
+          onPressed: _openContactEmail,
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+          child: Text('contato.agendapro.sp@gmail.com', style: style),
+        ),
+      ],
     );
   }
 
@@ -580,10 +689,12 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
               const SizedBox(height: 8),
               const Text(
                 'Consulte o plano e o status de acesso das contas profissionais '
-                'e gerencie a aprovação da licença.',
+                'e filtre as contas por tipo de liberação.',
               ),
               const SizedBox(height: 24),
               _subscriptionProfilesSection(),
+              const SizedBox(height: 20),
+              _brandFooter(context),
             ],
           ),
         ),
@@ -799,6 +910,7 @@ class _ProfessionalDashboardPageState extends State<ProfessionalDashboardPage> {
             const SizedBox(height: 12),
             _agendaSection(),
             const SizedBox(height: 24),
+            _brandFooter(context),
           ],
         ),
       ),

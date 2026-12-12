@@ -14,7 +14,11 @@ class SubscriptionAdminRepository {
     }
     final rows = await client
         .from('perfis')
-        .select('id, nome, email, status_acesso, plano_assinatura')
+        .select(
+          'id, nome, email, status_acesso, plano_assinatura, '
+          'liberacao_manual, trial_inicio_em, trial_fim_em, '
+          'google_assinatura_status, google_assinatura_expira_em',
+        )
         .eq('tipo', 'profissional')
         .neq('id', currentUser.id)
         .order('nome');
