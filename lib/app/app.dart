@@ -13,6 +13,7 @@ import '../features/dashboard/data/report_repository.dart';
 import '../features/salon/data/salon_repository.dart';
 import '../features/salon/models/subscription_profile.dart';
 import '../features/salon/presentation/team_member_access_page.dart';
+import '../features/subscription/presentation/subscription_activation_card.dart';
 
 class SalonApp extends StatelessWidget {
   const SalonApp({
@@ -25,6 +26,7 @@ class SalonApp extends StatelessWidget {
   final ThemeController themeController;
   final bool supabaseConfigured;
   final String? publicAppBaseUrl;
+  static final ValueNotifier<int> _profileRefresh = ValueNotifier<int>(0);
 
   SalonRepository get _salonRepository => SalonRepository(
     client: supabaseConfigured ? Supabase.instance.client : null,
@@ -126,9 +128,12 @@ class SalonApp extends StatelessWidget {
             authErrorMessage: snapshot.hasError ? _authFailureMessage() : null,
           );
         }
-        return FutureBuilder<Map<String, dynamic>?>(
-          future: _loadProfile(user),
-          builder: (context, profileSnapshot) {
+        return ValueListenableBuilder<int>(
+          valueListenable: _profileRefresh,
+          builder: (context, _, child) {
+            return FutureBuilder<Map<String, dynamic>?>(
+              future: _loadProfile(user),
+              builder: (context, profileSnapshot) {
             if (profileSnapshot.connectionState == ConnectionState.waiting) {
               return const Scaffold(
                 body: Center(child: CircularProgressIndicator()),
@@ -265,6 +270,8 @@ class SalonApp extends StatelessWidget {
               publicAppBaseUrl:
                   publicAppBaseUrl ?? AppConfig.teamMemberAccessBaseUrl,
             );
+              },
+            );
           },
         );
       },
@@ -315,6 +322,11 @@ class SalonApp extends StatelessWidget {
               const SizedBox(height: 8),
               Text('Plano: $plan', textAlign: TextAlign.center),
               const SizedBox(height: 20),
+              SubscriptionActivationCard(
+                supabase: Supabase.instance.client,
+                onActivated: () => _profileRefresh.value++,
+              ),
+              const SizedBox(height: 16),
               const Text(
                 'Entre em contato com o responsável pela conta para obter '
                 'mais informações.',
