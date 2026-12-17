@@ -68,10 +68,10 @@ class _ManualAppointmentPageState extends State<ManualAppointmentPage> {
   }
 
   Future<_ManualBookingData> _loadData() async {
-    final settings = await widget.repository.loadSettings(
-      widget.professionalId,
-    );
     final accessToken = widget.teamMemberAccessToken;
+    final settings = accessToken == null
+        ? await widget.repository.loadSettings(widget.professionalId)
+        : await widget.repository.loadTeamMemberSettings(accessToken);
     final services = accessToken == null
         ? await widget.repository.listServices(widget.professionalId)
         : await widget.repository.listTeamMemberServices(accessToken);
@@ -211,13 +211,7 @@ class _ManualAppointmentPageState extends State<ManualAppointmentPage> {
           phone: _phoneController.text,
         );
       }
-      final startsAt = DateTime(
-        _day.year,
-        _day.month,
-        _day.day,
-        time.hour,
-        time.minute,
-      );
+      final startsAt = _scheduleInstant(time);
       if (accessToken == null) {
         await widget.repository.createAppointment(
           professionalId: widget.professionalId,
@@ -553,8 +547,9 @@ class _ManualAppointmentPageState extends State<ManualAppointmentPage> {
       minute += 30
     ) {
       final endsAt = minute + service.durationMinutes;
-      final dayStart = DateTime(_day.year, _day.month, _day.day);
-      final startsAt = dayStart.add(Duration(minutes: minute));
+      final startsAt = _scheduleInstant(
+        TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
+      );
       final lunchOverlap =
           lunchStart != null &&
           lunchEnd != null &&
@@ -570,18 +565,29 @@ class _ManualAppointmentPageState extends State<ManualAppointmentPage> {
   bool _isTimeOccupied(TimeOfDay time) {
     final service = _service;
     if (service == null) return false;
-    final startsAt = DateTime(
+    final startsAt = _scheduleInstant(time);
+    final endsAt = startsAt.add(Duration(minutes: service.durationMinutes));
+    return _occupied.any(
+      (period) =>
+          startsAt.isBefore(period.endsAt) && endsAt.isAfter(period.startsAt),
+    );
+  }
+
+  DateTime _scheduleInstant(TimeOfDay time) {
+    final timezone = _settings?['timezone']?.toString() ?? 'America/Sao_Paulo';
+    final offsetMinutes = switch (timezone) {
+      'America/Sao_Paulo' => -180,
+      'UTC' => 0,
+      _ => throw StateError('Timezone de expediente não suportado: $timezone'),
+    };
+    final wallTime = DateTime.utc(
       _day.year,
       _day.month,
       _day.day,
       time.hour,
       time.minute,
     );
-    final endsAt = startsAt.add(Duration(minutes: service.durationMinutes));
-    return _occupied.any(
-      (period) =>
-          startsAt.isBefore(period.endsAt) && endsAt.isAfter(period.startsAt),
-    );
+    return wallTime.subtract(Duration(minutes: offsetMinutes));
   }
 
   Set<int> _parseDays(Object? value) {

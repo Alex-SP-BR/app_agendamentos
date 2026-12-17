@@ -48,7 +48,7 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
   void initState() {
     super.initState();
     _servicesFuture = widget.repository.listServices(widget.professionalId);
-    _teamMembersFuture = widget.repository.listTeamMembers(
+    _teamMembersFuture = widget.repository.listPublicTeamMembers(
       widget.professionalId,
     );
     _loadPaymentSettings();
@@ -142,13 +142,7 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
     }
     setState(() => _submitting = true);
     try {
-      final start = DateTime(
-        _selectedDay.year,
-        _selectedDay.month,
-        _selectedDay.day,
-        time.hour,
-        time.minute,
-      );
+      final start = _scheduleInstant(_selectedDay, time.hour, time.minute);
       await widget.repository.createAppointment(
         professionalId: widget.professionalId,
         clientId: clientId,
@@ -346,12 +340,15 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _availableTimes
+              children: _scheduleTimes
                   .map(
                     (time) => ChoiceChip(
                       label: Text(time.format(context)),
                       selected: time == _selectedTime,
-                      onSelected: (_) => setState(() => _selectedTime = time),
+                      disabledColor: Colors.grey.shade300,
+                      onSelected: _isSlotAvailable(time)
+                          ? (_) => setState(() => _selectedTime = time)
+                          : null,
                     ),
                   )
                   .toList(),
@@ -415,9 +412,10 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
     );
   }
 
-  List<TimeOfDay> get _availableTimes {
+  List<TimeOfDay> get _scheduleTimes {
     final settings = _professionalSettings;
     final service = _selectedService;
+    if (!_scheduleTimezoneSupported) return const [];
     if (_loadingAvailability ||
         _loadError != null ||
         settings == null ||
@@ -454,16 +452,6 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
         (settings['almoco_fim'] != null && lunchEnd == null)) {
       return const [];
     }
-    final day = DateTime(
-      _selectedDay.year,
-      _selectedDay.month,
-      _selectedDay.day,
-    );
-    final today = DateTime.now();
-    final isToday =
-        day.year == today.year &&
-        day.month == today.month &&
-        day.day == today.day;
     final result = <TimeOfDay>[];
     for (
       var minute = opening;
@@ -476,19 +464,47 @@ class _PublicBookingPageState extends State<PublicBookingPage> {
           lunchEnd != null &&
           minute < lunchEnd &&
           end > lunchStart;
-      final startsAt = day.add(Duration(minutes: minute));
-      final endsAt = startsAt.add(Duration(minutes: service.durationMinutes));
-      final overlapsExisting = _occupiedPeriods.any(
-        (period) =>
-            startsAt.isBefore(period.endsAt) && endsAt.isAfter(period.startsAt),
-      );
-      if (!overlapsLunch &&
-          !overlapsExisting &&
-          (!isToday || startsAt.isAfter(today))) {
+      if (!overlapsLunch) {
         result.add(TimeOfDay(hour: minute ~/ 60, minute: minute % 60));
       }
     }
     return result;
+  }
+
+  List<TimeOfDay> get _availableTimes =>
+      _scheduleTimes.where(_isSlotAvailable).toList();
+
+  bool _isSlotAvailable(TimeOfDay time) {
+    final settings = _professionalSettings;
+    final service = _selectedService;
+    if (settings == null || service == null || !_scheduleTimezoneSupported) {
+      return false;
+    }
+    final startsAt = _scheduleInstant(_selectedDay, time.hour, time.minute);
+    if (startsAt.isBefore(DateTime.now().toUtc())) return false;
+    final endsAt = startsAt.add(Duration(minutes: service.durationMinutes));
+    return !_occupiedPeriods.any(
+      (period) =>
+          startsAt.isBefore(period.endsAt) && endsAt.isAfter(period.startsAt),
+    );
+  }
+
+  bool get _scheduleTimezoneSupported {
+    final timezone =
+        _professionalSettings?['timezone']?.toString() ?? 'America/Sao_Paulo';
+    return timezone == 'America/Sao_Paulo' || timezone == 'UTC';
+  }
+
+  DateTime _scheduleInstant(DateTime day, int hour, int minute) {
+    final timezone =
+        _professionalSettings?['timezone']?.toString() ?? 'America/Sao_Paulo';
+    final offsetMinutes = switch (timezone) {
+      'America/Sao_Paulo' => -180,
+      'UTC' => 0,
+      _ => throw StateError('Timezone de expediente não suportado: $timezone'),
+    };
+    final wallTime = DateTime.utc(day.year, day.month, day.day, hour, minute);
+    return wallTime.subtract(Duration(minutes: offsetMinutes));
   }
 
   Set<int> _parseWeekdays(Object? value) {

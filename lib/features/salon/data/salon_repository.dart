@@ -172,24 +172,14 @@ class SalonRepository {
         '${day.year.toString().padLeft(4, '0')}-'
         '${day.month.toString().padLeft(2, '0')}-'
         '${day.day.toString().padLeft(2, '0')}';
-    final Object? response;
-    try {
-      response = await client!.rpc(
-        'horarios_ocupados',
-        params: {
-          'p_profissional_id': professionalId,
-          'p_data': date,
-          'p_team_member_id': teamMemberId,
-        },
-      );
-    } on PostgrestException catch (error) {
-      if (!_isMissingOccupiedPeriodsFunction(error)) rethrow;
-      return _listOccupiedPeriodsFromAppointments(
-        professionalId,
-        day,
-        teamMemberId,
-      );
-    }
+    final response = await client!.rpc(
+      'horarios_ocupados',
+      params: {
+        'p_profissional_id': professionalId,
+        'p_data': date,
+        'p_team_member_id': teamMemberId,
+      },
+    );
     final rows = _normalizeRpcRows(response, 'horarios_ocupados');
     return rows.map((row) {
       final rawStart = row['starts_at'];
@@ -198,62 +188,12 @@ class SalonRepository {
           'Data inválida ao carregar horários ocupados.',
         );
       }
-      final start = DateTime.parse(rawStart).toLocal();
+      final start = DateTime.parse(rawStart).toUtc();
       return OccupiedPeriod(
         startsAt: start,
         endsAt: start.add(
           Duration(
             minutes: parseOccupiedDurationMinutes(row['duration_minutes']),
-          ),
-        ),
-      );
-    }).toList();
-  }
-
-  bool _isMissingOccupiedPeriodsFunction(PostgrestException error) {
-    if (error.code == 'PGRST202' || error.code == '42883') return true;
-    final message = error.message.toLowerCase();
-    return message.contains('horarios_ocupados') &&
-        (message.contains('does not exist') ||
-            message.contains('could not find the function') ||
-            message.contains('schema cache'));
-  }
-
-  Future<List<OccupiedPeriod>> _listOccupiedPeriodsFromAppointments(
-    String professionalId,
-    DateTime day,
-    String teamMemberId,
-  ) async {
-    final start = DateTime(day.year, day.month, day.day);
-    final end = start.add(const Duration(days: 1));
-    var query = client!
-        .from('agendamentos')
-        .select('data_hora_inicio, servicos(duracao_minutos)')
-        .eq('profissional_id', professionalId)
-        .eq('team_member_id', teamMemberId)
-        .inFilter('status', ['pendente', 'confirmado'])
-        .gte('data_hora_inicio', start.toUtc().toIso8601String())
-        .lt('data_hora_inicio', end.toUtc().toIso8601String());
-    final rows = await query;
-
-    return rows.map((row) {
-      final appointment = row;
-      final serviceValue = appointment['servicos'];
-      final service = serviceValue is Map
-          ? Map<String, dynamic>.from(serviceValue)
-          : null;
-      final rawStart = appointment['data_hora_inicio'];
-      if (rawStart is! String || rawStart.isEmpty) {
-        throw const FormatException(
-          'Data inválida ao calcular horários ocupados.',
-        );
-      }
-      final appointmentStart = DateTime.parse(rawStart).toLocal();
-      return OccupiedPeriod(
-        startsAt: appointmentStart,
-        endsAt: appointmentStart.add(
-          Duration(
-            minutes: parseOccupiedDurationMinutes(service?['duracao_minutos']),
           ),
         ),
       );
@@ -322,6 +262,21 @@ class SalonRepository {
         .eq('profissional_id', professionalId)
         .order('nome');
     return rows.map(TeamMember.fromMap).toList();
+  }
+
+  Future<List<TeamMember>> listPublicTeamMembers(String professionalId) async {
+    if (demoMode) {
+      return professionalId == _demoProfessionalId ? _demoTeamMembers : [];
+    }
+    _requireUuid(professionalId, 'professionalId');
+    final response = await client!.rpc(
+      'membros_ativos_publicos',
+      params: {'p_professional_id': professionalId},
+    );
+    return _normalizeRpcRows(
+      response,
+      'membros_ativos_publicos',
+    ).map(TeamMember.fromMap).toList();
   }
 
   Future<Map<TeamMember, List<DateTime>>> listTeamMembersForAgenda(
@@ -525,6 +480,30 @@ class SalonRepository {
       },
     );
     return TeamMemberAgendaItem.listFromRpcResponse(response);
+  }
+
+  Future<Map<String, dynamic>> loadTeamMemberSettings(
+    String accessToken,
+  ) async {
+    if (demoMode) {
+      throw StateError('O acesso externo requer conexão com o Supabase.');
+    }
+    if (accessToken.trim().isEmpty) {
+      throw ArgumentError.value(
+        accessToken,
+        'accessToken',
+        'Informe o token da sessão da equipe.',
+      );
+    }
+    final response = await client!.rpc(
+      'configuracao_equipe_com_sessao',
+      params: {'p_access_token': accessToken},
+    );
+    final rows = _normalizeRpcRows(response, 'configuracao_equipe_com_sessao');
+    if (rows.isEmpty) {
+      throw StateError('Não foi possível carregar o expediente da equipe.');
+    }
+    return rows.first;
   }
 
   String _teamMemberDateOnly(DateTime date) =>
